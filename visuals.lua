@@ -386,4 +386,8 @@ VW.track(Players.PlayerRemoving:Connect(function(p) free_bucket(p); free_native_
 -- ============================================================
 VW.bind_key("esp_toggle", Enum.KeyCode.F1)
 VW.on("key", function(name)
-    if
+    if name == "esp_toggle" then VW.toggle("visuals", "esp_enabled") end
+end)
+
+VW.register_module("visuals", M)
+return M
