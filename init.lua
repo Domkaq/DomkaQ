@@ -1,4 +1,4 @@
--- VW Overlay entrypoint.
+-- aVW Overlay entrypoint.
 -- All modules are stored in the repository root.
 -- The public loader should execute this file, not the individual modules.
 
