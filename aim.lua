@@ -446,7 +446,7 @@ function M.clear_target()
 end
 
 -- ============================================================
--- KEYBINDS
+-- aKEYBINDS
 -- ============================================================
 VW.bind_key("aim_hold",     aim_key)
 VW.bind_key("silent_hold",  silence_key)
