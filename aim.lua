@@ -1,4 +1,6 @@
--- VW aim module: aimbot (smooth / rage), silent aim (remote hook), triggerbot, prediction.
+-- VW aim module: aimbot (smooth/rage/silent), silent remote hook, triggerbot.
+-- Hold state comes from VW.key_down (InputBegan/InputEnded tracker), so it
+-- works even when the game marks E/Q/R as processed.
 
 local VW = _G.VW
 if not VW then error("VW: load core.lua first") end
@@ -28,25 +30,26 @@ M.config = {
         "HeliFire","HeliDoorFire","MeleeSwing","KnifeHit","Punch","ShovelDig"
     },
 
-    trigger_enabled   = true,
-    trigger_delay_ms  = 30,
-    trigger_range     = 800,
-    trigger_fov       = 35,
+    trigger_enabled       = true,
+    trigger_auto          = true,     -- fire without holding R when target in trigger_fov
+    trigger_delay_ms      = 30,
+    trigger_range         = 500,
+    trigger_fov           = 60,
 
-    target_lock_enabled = true,
-    target_lock_grace_ms = 180,
-    target_switch_margin = 0.12,
-    target_screen_weight = 0.70,
+    target_lock_enabled   = true,
+    target_lock_grace_ms  = 180,
+    target_switch_margin  = 0.12,
+    target_screen_weight  = 0.70,
     target_distance_weight = 0.30,
-    aim_max_distance = 1200,
+    aim_max_distance      = 1200,
 
-    prediction_mode = "adaptive",
-    projectile_speed = 300,
-    latency_ms = 0,
-    max_prediction = 0.35,
+    prediction_mode       = "adaptive",
+    projectile_speed      = 300,
+    latency_ms            = 0,
+    max_prediction        = 0.35,
 
-    humanized_smoothing = false,
-    max_turn_rate = 12,
+    humanized_smoothing   = false,
+    max_turn_rate         = 12,
 }
 
 M.schema = {
@@ -63,14 +66,15 @@ M.schema = {
         {type="toggle", key="silent_enabled", label="Silent aim"},
         {type="cycle",  key="silent_bone",    label="Silent bone",  options={"Head","UpperTorso","HumanoidRootPart"}},
         {type="toggle", key="trigger_enabled",label="Triggerbot"},
+        {type="toggle", key="trigger_auto",   label="Trigger auto (no key)"},
         {type="slider", key="trigger_delay_ms", label="Trigger delay", min=0,  max=500,  step=5,  fmt="%dms"},
         {type="slider", key="trigger_range",  label="Trigger range",  min=50, max=2000, step=50, fmt="%dm"},
-        {type="slider", key="trigger_fov", label="Trigger FOV", min=5, max=180, step=5, fmt="%d°"},
+        {type="slider", key="trigger_fov",    label="Trigger FOV",    min=5,  max=180,  step=5,  fmt="%d°"},
         {type="toggle", key="target_lock_enabled", label="Target lock"},
         {type="slider", key="target_lock_grace_ms", label="Lock grace", min=0, max=1000, step=10, fmt="%dms"},
         {type="slider", key="target_switch_margin", label="Switch margin", min=0, max=1, step=0.05, fmt="%.2f"},
         {type="slider", key="aim_max_distance", label="Max aim distance", min=50, max=3000, step=50, fmt="%dm"},
-        {type="cycle", key="prediction_mode", label="Prediction mode", options={"off","fixed","adaptive"}},
+        {type="cycle",  key="prediction_mode", label="Prediction mode", options={"off","fixed","adaptive"}},
         {type="slider", key="projectile_speed", label="Projectile speed", min=1, max=3000, step=25, fmt="%d"},
         {type="slider", key="latency_ms", label="Latency", min=0, max=300, step=5, fmt="%dms"},
         {type="slider", key="max_prediction", label="Max prediction", min=0, max=1, step=0.05, fmt="%.2f"},
@@ -79,9 +83,6 @@ M.schema = {
     },
 }
 
--- ============================================================
--- TARGET SELECTION
--- ============================================================
 local state = {
     phase = "idle",
     target = nil,
@@ -232,7 +233,7 @@ function M.pick_target(bone, fov_deg, max_dist)
 end
 
 -- ============================================================
--- AIMBOT (camera move)
+-- AIMBOT
 -- ============================================================
 local function do_aim()
     local cfg = VW.config.aim
@@ -265,7 +266,7 @@ local function do_aim()
 end
 
 -- ============================================================
--- SILENT AIM (remote hook)
+-- SILENT AIM
 -- ============================================================
 local orig_methods = {}
 local hooked = false
@@ -273,7 +274,7 @@ local hooked = false
 M.remote_adapters = {}
 
 local function is_silent_active()
-    return VW.get("aim", "silent_enabled") and UserInputService:IsKeyDown(VW.key("silent_hold") or Enum.KeyCode.Q)
+    return VW.get("aim", "silent_enabled") and VW.key_down("silent_hold")
 end
 
 local function rewrite_args(args, pos, remote)
@@ -381,8 +382,8 @@ end
 local function do_trigger()
     local cfg = VW.config.aim
     if not cfg.trigger_enabled then return end
-    local key = VW.key("trigger_hold") or Enum.KeyCode.R
-    if not UserInputService:IsKeyDown(key) then return end
+    local hold = VW.key_down("trigger_hold")
+    if not hold and not cfg.trigger_auto then return end
 
     local now = os.clock() * 1000
     if now - last_trigger < cfg.trigger_delay_ms then return end
@@ -410,8 +411,7 @@ local trigger_key = Enum.KeyCode.R
 function M.render()
     if not VW.util.camera() then return end
 
-    local aim_hold = UserInputService:IsKeyDown(VW.key("aim_hold") or aim_key)
-    if aim_hold and VW.get("aim", "aim_enabled") then
+    if VW.key_down("aim_hold") and VW.get("aim", "aim_enabled") then
         do_aim()
     end
     do_trigger()
@@ -452,7 +452,7 @@ VW.bind_key("aim_hold",     aim_key)
 VW.bind_key("silent_hold",  silence_key)
 VW.bind_key("trigger_hold", trigger_key)
 
-VW.on("key", function(name, input)
+VW.on("key", function(name)
     if name == "aim_mode_cycle" then
         local opts = {"smooth", "rage", "silent"}
         local cur = VW.get("aim", "aim_mode")
