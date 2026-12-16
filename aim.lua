@@ -4,7 +4,6 @@ local VW = _G.VW
 if not VW then error("VW: load core.lua first") end
 
 local Players          = game:GetService("Players")
-local RunService       = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local LP               = Players.LocalPlayer
 
@@ -12,7 +11,7 @@ local M = {}
 
 M.config = {
     aim_enabled       = true,
-    aim_mode          = "smooth",       -- smooth | rage | silent
+    aim_mode          = "smooth",
     aim_bone          = "Head",
     aim_smooth        = 0.22,
     aim_fov           = 140,
@@ -32,7 +31,7 @@ M.config = {
     trigger_enabled   = true,
     trigger_delay_ms  = 30,
     trigger_range     = 800,
-    trigger_fov        = 35,
+    trigger_fov       = 35,
 
     target_lock_enabled = true,
     target_lock_grace_ms = 180,
@@ -41,7 +40,7 @@ M.config = {
     target_distance_weight = 0.30,
     aim_max_distance = 1200,
 
-    prediction_mode = "adaptive", -- off | fixed | adaptive
+    prediction_mode = "adaptive",
     projectile_speed = 300,
     latency_ms = 0,
     max_prediction = 0.35,
@@ -224,8 +223,6 @@ local function pick_target(bone, fov_deg, max_dist)
     return best
 end
 
--- Public exports used by other modules. Keep these wrappers stable so the
--- implementation can change without breaking the hit-claim integration.
 function M.target_position(player, bone)
     return target_position(player, bone)
 end
@@ -252,7 +249,7 @@ local function do_aim()
     if offset.Magnitude < 0.001 then return end
     if cfg.aim_mode == "rage" then
         cam.CFrame = CFrame.lookAt(cam.CFrame.Position, pos)
-    else -- smooth
+    else
         local current = cam.CFrame.LookVector
         local desired = offset.Unit
         local alpha = number(cfg.aim_smooth, 0.22, 0.001, 1)
@@ -270,11 +267,9 @@ end
 -- ============================================================
 -- SILENT AIM (remote hook)
 -- ============================================================
-local orig_methods = {}   -- [remote] = original FireServer/InvokeServer
+local orig_methods = {}
 local hooked = false
 
--- Optional per-remote argument maps. Empty by default to preserve the
--- original compatibility mode; games can add exact schemas when known.
 M.remote_adapters = {}
 
 local function is_silent_active()
@@ -328,6 +323,7 @@ local function install_hooks()
     hooked = true
     if not VW.capabilities or not VW.capabilities.hookfunction then
         state.hook_status["*"] = "unsupported"
+        VW.log("aim", "hookfunction unavailable; silent aim disabled")
         return
     end
     local failed = 0
@@ -339,13 +335,11 @@ local function install_hooks()
             orig_methods[r] = {method = method, orig = orig}
             local ok = VW.safe_hook(orig, make_wrapper(r, orig))
             state.hook_status[name] = ok and "installed" or "failed"
-            if not ok then
-                failed = failed + 1
-            end
+            if not ok then failed = failed + 1 end
         end
     end
     if failed > 0 then
-        VW.log("silent", failed .. " hook(s) unavailable; silent mode remains disabled for those remotes")
+        VW.log("aim", failed .. " hook(s) unavailable; silent mode remains disabled for those remotes")
     end
 end
 
@@ -429,6 +423,12 @@ function M.init()
     install_hooks()
 end
 
+function M.retry_hooks()
+    remove_hooks()
+    install_hooks()
+    return state.hook_status
+end
+
 function M.unload()
     state.phase = "unloading"
     state.target = nil
@@ -446,7 +446,7 @@ function M.clear_target()
 end
 
 -- ============================================================
--- aKEYBINDS
+-- KEYBINDS
 -- ============================================================
 VW.bind_key("aim_hold",     aim_key)
 VW.bind_key("silent_hold",  silence_key)
