@@ -10,7 +10,7 @@ local CoreGui          = game:GetService("CoreGui")
 local LP = Players.LocalPlayer
 
 local VW = {
-    version    = "2.0.0",
+    version    = "2.1.0",
     modules    = {},          -- [name] = module
     module_order = {},        -- ordered list of names
     config     = {},          -- flat config, keys prefixed by module
