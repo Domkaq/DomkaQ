@@ -1,4 +1,4 @@
--- VW Core: config, registry, events, drawing wrapper, util.
+-- VW Core: config, registry, events, drawing wrapper, util, keybind system.
 -- Loaded first. Exposes _G.VW.
 
 local Players          = game:GetService("Players")
@@ -10,17 +10,19 @@ local CoreGui          = game:GetService("CoreGui")
 local LP = Players.LocalPlayer
 
 local VW = {
-    version      = "2.2.0",
+    version      = "3.0.0",
     modules      = {},
     module_order = {},
     config       = {},
     events       = {},
     drawing      = {},
     keys         = {},
+    key_state    = {},     -- [name] = bool, held via InputBegan/InputEnded
     _listeners   = {},
     _tasks       = {},
     _errors      = {},
     _state       = "created",
+    _drawing_ok  = nil,    -- cached after first probe
 }
 
 _G.VW = VW
@@ -80,8 +82,7 @@ local function resolve_global(name)
         return env[name]
     end
 
-    -- syn / script-ware / krnl namespaces
-    for _, ns_name in ipairs({"syn", "synapse", "ScriptWare", "krnl"}) do
+    for _, ns_name in ipairs({"syn", "synapse", "ScriptWare", "krnl", "fluxus"}) do
         local ok_ns, ns = pcall(function() return rawget(_G, ns_name) end)
         if ok_ns and type(ns) == "table" and ns[name] ~= nil then
             return ns[name]
@@ -179,19 +180,37 @@ function VW.register_module(name, mod)
 end
 
 -- ============================================================
--- DRAWING WRAPPER
+-- DRAWING PROBE
 -- ============================================================
-local function current_drawing_api()
-    return resolve_global("Drawing")
+function VW.drawing_available()
+    if VW._drawing_ok ~= nil then return VW._drawing_ok end
+    local api = resolve_global("Drawing")
+    if type(api) ~= "table" or type(api.new) ~= "function" then
+        VW._drawing_ok = false
+        return false
+    end
+    local ok, obj = pcall(api.new, "Square")
+    if not ok or not obj then
+        VW._drawing_ok = false
+        return false
+    end
+    pcall(function() obj.Visible = false end)
+    pcall(function() if obj.Remove then obj.Remove() end end)
+    VW._drawing_ok = true
+    return true
 end
 
+-- ============================================================
+-- DRAWING WRAPPER
+-- ============================================================
 function VW.new_drawing(id, class, props)
-    local api = current_drawing_api()
-    if not api then return nil end
+    if not VW.drawing_available() then return nil end
+    local api = resolve_global("Drawing")
+    if not api or type(api.new) ~= "function" then return nil end
     if type(id) ~= "string" or id == "" then return nil end
     VW.free_drawing(id)
     local ok, obj = pcall(api.new, class)
-    if not ok then return nil end
+    if not ok or not obj then return nil end
     for k, v in pairs(props or {}) do pcall(function() obj[k] = v end) end
     pcall(function() obj.Visible = true end)
     VW.drawing[id] = obj
@@ -308,6 +327,7 @@ function VW.util.scan_remotes()
         rs:FindFirstChild("Game") and rs.Game:FindFirstChild("Remotes"),
         rs:FindFirstChild("Game") and rs.Game:FindFirstChild("FieldGunRemotes"),
         rs:FindFirstChild("Game") and rs.Game:FindFirstChild("EmplacementRemotes"),
+        rs:FindFirstChild("CmdrClient"),
     }
     for _, r in ipairs(roots) do add_tree(r) end
     return out
@@ -322,10 +342,11 @@ function VW.rescan_remotes()
 end
 
 -- ============================================================
--- KEYBINDS
+-- KEYBINDS (hold-tracker via InputBegan/InputEnded)
 -- ============================================================
 function VW.bind_key(name, keycode)
     VW.keys[name] = keycode
+    VW.key_state[name] = VW.key_state[name] or false
     VW.emit("keybind_changed", name, keycode)
 end
 
@@ -334,15 +355,28 @@ function VW.key(name)
 end
 
 function VW.key_down(name)
+    if VW.key_state[name] ~= nil then
+        return VW.key_state[name]
+    end
     local kc = VW.keys[name]
     return kc and UserInputService:IsKeyDown(kc) or false
 end
 
 VW.track(UserInputService.InputBegan:Connect(function(input, gp)
-    if gp then return end
     for name, kc in pairs(VW.keys) do
         if input.KeyCode == kc then
-            VW.emit("key", name, input)
+            VW.key_state[name] = true
+            if not gp then VW.emit("key", name, input) end
+            VW.emit("key_down", name, input)
+        end
+    end
+end))
+
+VW.track(UserInputService.InputEnded:Connect(function(input, gp)
+    for name, kc in pairs(VW.keys) do
+        if input.KeyCode == kc then
+            VW.key_state[name] = false
+            VW.emit("key_up", name, input)
         end
     end
 end))
@@ -371,6 +405,7 @@ function VW.boot()
     VW._state = "running"
 
     VW.rescan_remotes()
+    VW.drawing_available()
 
     render_conn = RunService.RenderStepped:Connect(function(dt)
         for _, name in ipairs(VW.module_order) do
