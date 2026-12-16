@@ -57,6 +57,16 @@ M.schema = {
 -- ============================================================
 local buckets = {}      -- [player] = bucket
 local tracers = {}      -- {from,to,t,drawing}
+local native_buckets = {} -- Roblox-native fallback when Drawing is unavailable
+
+local function rgb(values, fallback)
+    values = type(values) == "table" and values or fallback
+    return Color3.fromRGB(
+        math.clamp(tonumber(values[1]) or 255, 0, 255),
+        math.clamp(tonumber(values[2]) or 255, 0, 255),
+        math.clamp(tonumber(values[3]) or 255, 0, 255)
+    )
+end
 
 -- ============================================================
 -- BUCKET
@@ -79,16 +89,105 @@ end
 
 local function free_bucket(player)
     local b = buckets[player]
-    if not b then return end
-    VW.free_drawing_prefix("esp_box_"..player.Name)
-    VW.free_drawing_prefix("esp_hbg_"..player.Name)
-    VW.free_drawing_prefix("esp_h_"..player.Name)
-    VW.free_drawing_prefix("esp_name_"..player.Name)
-    VW.free_drawing_prefix("esp_dist_"..player.Name)
-    VW.free_drawing_prefix("esp_wp_"..player.Name)
-    VW.free_drawing_prefix("esp_tr_"..player.Name)
-    VW.free_drawing_prefix("esp_sk_"..player.Name.."_")
-    buckets[player] = nil
+    if b then
+        VW.free_drawing_prefix("esp_box_"..player.Name)
+        VW.free_drawing_prefix("esp_hbg_"..player.Name)
+        VW.free_drawing_prefix("esp_h_"..player.Name)
+        VW.free_drawing_prefix("esp_name_"..player.Name)
+        VW.free_drawing_prefix("esp_dist_"..player.Name)
+        VW.free_drawing_prefix("esp_wp_"..player.Name)
+        VW.free_drawing_prefix("esp_tr_"..player.Name)
+        VW.free_drawing_prefix("esp_sk_"..player.Name.."_")
+        buckets[player] = nil
+    end
+    local native = native_buckets[player]
+    if native then
+        if native.highlight then pcall(function() native.highlight:Destroy() end) end
+        if native.gui then pcall(function() native.gui:Destroy() end) end
+        native_buckets[player] = nil
+    end
+end
+
+local function free_native_bucket(player)
+    local native = native_buckets[player]
+    if not native then return end
+    if native.highlight then pcall(function() native.highlight:Destroy() end) end
+    if native.gui then pcall(function() native.gui:Destroy() end) end
+    native_buckets[player] = nil
+end
+
+local function draw_native_player(player)
+    local cfg = VW.config.visuals
+    if not cfg.esp_enabled or not VW.util.is_alive(player, cfg.esp_team_check) then
+        free_native_bucket(player)
+        return
+    end
+
+    local char = player.Character
+    local head = char and (char:FindFirstChild("Head") or char:FindFirstChild("UpperTorso"))
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local camera = VW.util.camera()
+    if not char or not head or not root or not camera then
+        free_native_bucket(player)
+        return
+    end
+
+    local distance = (camera.CFrame.Position - head.Position).Magnitude
+    if distance > (tonumber(cfg.esp_max_dist) or 1200) then
+        free_native_bucket(player)
+        return
+    end
+
+    local native = native_buckets[player]
+    if not native or native.character ~= char then
+        free_native_bucket(player)
+        local highlight = Instance.new("Highlight")
+        highlight.Name = "VW_ESP_Highlight_" .. player.UserId
+        highlight.Adornee = char
+        highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        highlight.FillTransparency = 0.78
+        highlight.OutlineTransparency = 0
+        highlight.Parent = char
+
+        local gui = Instance.new("BillboardGui")
+        gui.Name = "VW_ESP_Label_" .. player.UserId
+        gui.Adornee = head
+        gui.Size = UDim2.fromOffset(220, 48)
+        gui.StudsOffset = Vector3.new(0, 3.2, 0)
+        gui.AlwaysOnTop = true
+        gui.ResetOnSpawn = false
+        gui.Parent = LP:FindFirstChildOfClass("PlayerGui") or LP:WaitForChild("PlayerGui")
+
+        local label = Instance.new("TextLabel")
+        label.BackgroundTransparency = 1
+        label.Size = UDim2.fromScale(1, 1)
+        label.Font = Enum.Font.Code
+        label.TextSize = 13
+        label.TextColor3 = Color3.fromRGB(255, 255, 255)
+        label.TextStrokeTransparency = 0
+        label.TextWrapped = true
+        label.Parent = gui
+
+        native = {character = char, highlight = highlight, gui = gui, label = label}
+        native_buckets[player] = native
+    end
+
+    local color = rgb(cfg.fov_color, {255, 255, 255})
+    native.highlight.Enabled = cfg.esp_box or cfg.esp_skeleton or cfg.esp_name
+    native.highlight.FillColor = color
+    native.highlight.OutlineColor = color
+    native.label.Visible = cfg.esp_name or cfg.esp_health or cfg.esp_weapon or cfg.esp_distance
+
+    local hum = VW.util.get_humanoid(char)
+    local parts = {}
+    if cfg.esp_name then table.insert(parts, player.DisplayName .. " (@" .. player.Name .. ")") end
+    if cfg.esp_health and hum then table.insert(parts, string.format("HP: %d/%d", hum.Health, hum.MaxHealth)) end
+    if cfg.esp_weapon then
+        local tool = VW.util.equipped_tool(player)
+        if tool then table.insert(parts, "[" .. tool.Name .. "]") end
+    end
+    if cfg.esp_distance then table.insert(parts, string.format("%dm", math.floor(distance / 3))) end
+    native.label.Text = table.concat(parts, "\n")
 end
 
 -- ============================================================
@@ -126,6 +225,11 @@ end
 -- ============================================================
 local function draw_player(player)
     local cfg = VW.config.visuals
+
+    if not VW.capabilities or not VW.capabilities.drawing then
+        draw_native_player(player)
+        return
+    end
 
     -- Drawing is an optional executor capability. If it is unavailable,
     -- leave the player state untouched and keep the rest of the overlay alive.
@@ -280,7 +384,9 @@ end
 
 function M.unload()
     for player, _ in pairs(buckets) do free_bucket(player) end
+    for player, _ in pairs(native_buckets) do free_native_bucket(player) end
     buckets = {}
+    native_buckets = {}
     VW.free_drawing_prefix("fov_circle")
     VW.free_drawing_prefix("esp_")
 end
