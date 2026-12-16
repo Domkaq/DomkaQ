@@ -1,4 +1,4 @@
--- aVW Overlay entrypoint.
+-- VW Overlay entrypoint.
 -- All modules are stored in the repository root.
 -- The public loader should execute this file, not the individual modules.
 
@@ -9,7 +9,6 @@ local FILES = {
     "aim.lua",
     "exploits.lua",
     "movement.lua",
-    "myfeature.lua",
     "gui.lua",
 }
 
@@ -35,8 +34,9 @@ local function normalize_base(base)
     if string.find(base, "<user>", 1, true) or string.find(base, "<repo>", 1, true) then
         fail("replace <user>/<repo> in BASE with your real GitHub path")
     end
-    if not string.match(base, "^https://raw%.githubusercontent%.com/") then
-        fail("BASE must be an https://raw.githubusercontent.com/... URL")
+    if not (string.match(base, "^https://raw%.githubusercontent%.com/")
+        or string.match(base, "^https://cdn%.jsdelivr%.net/gh/")) then
+        fail("BASE must be a raw.githubusercontent.com or cdn.jsdelivr.net/gh/ URL")
     end
     return string.gsub(base, "/+$", "") .. "/"
 end
@@ -55,6 +55,9 @@ local function fetch_source(url, name)
     for attempt = 1, MAX_ATTEMPTS do
         local ok, result = pcall(game.HttpGet, game, url)
         if ok and type(result) == "string" and #result > 0 then
+            if string.find(result, "404: Not Found", 1, true) then
+                fail("404 for " .. url)
+            end
             return result
         end
         last_error = tostring(result)
@@ -82,8 +85,6 @@ end
 local base = normalize_base(rawget(_G, "VW_BASE_URL") or BASE)
 unload_previous()
 
--- core.lua must load first. Other modules are isolated so one optional module
--- can fail without hiding the actual error from the rest of the loader.
 load_module(base, FILES[1])
 if not rawget(_G, "VW") then fail("core.lua did not initialize _G.VW") end
 
@@ -107,7 +108,7 @@ VW.loader = {
     files = FILES,
     loaded = loaded,
     errors = module_errors,
-    version = "2.1.0",
+    version = "2.2.0",
 }
 
 return VW
