@@ -108,7 +108,7 @@ VW.loader = {
     files = FILES,
     loaded = loaded,
     errors = module_errors,
-    version = "2.2.0",
+    version = "3.0.0",
 }
 
 return VW
