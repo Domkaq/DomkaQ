@@ -127,6 +127,10 @@ end
 local function draw_player(player)
     local cfg = VW.config.visuals
 
+    -- Drawing is an optional executor capability. If it is unavailable,
+    -- leave the player state untouched and keep the rest of the overlay alive.
+    if not VW.capabilities or not VW.capabilities.drawing then return end
+
     if not cfg.esp_enabled then free_bucket(player); return end
     if not VW.util.is_alive(player, cfg.esp_team_check) then free_bucket(player); return end
 
@@ -145,6 +149,10 @@ local function draw_player(player)
     if dist > cfg.esp_max_dist then free_bucket(player); return end
 
     local b = buckets[player] or new_bucket(player)
+    if not b or not b.box or not b.healthbg or not b.health or not b.name or not b.weapon or not b.dist or not b.tracer then
+        free_bucket(player)
+        return
+    end
     local hum = VW.util.get_humanoid(char)
 
     local box_h = math.max(math.abs(s_foot.Y - s_head.Y), 8)
@@ -263,7 +271,7 @@ local function draw_fov_circle()
 end
 
 function M.render()
-    if not VW.util.camera() then return end
+    if not VW.util.camera() or not VW.capabilities or not VW.capabilities.drawing then return end
     draw_fov_circle()
     for _, player in ipairs(Players:GetPlayers()) do
         if player ~= LP then draw_player(player) end
