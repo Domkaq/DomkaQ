@@ -1,526 +1,361 @@
--- VW gui module v2: auto-builds panel from registered modules' schema.
+-- VW gui module: auto-builds panel from registered modules' schema.
 -- Widget types: toggle, slider, cycle, button, section.
 
 local VW = _G.VW
 if not VW then error("VW: load core.lua first") end
 
 local Players          = game:GetService("Players")
-local UIS              = game:GetService("UserInputService")
-local TweenService     = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService       = game:GetService("RunService")
 local CoreGui          = game:GetService("CoreGui")
 local LP               = Players.LocalPlayer
 
-local M = {
-    config = { gui_visible = true, gui_scale = 1.0 },
-    schema = { section = nil, widgets = {} },
-}
-
--- ============================================================
--- THEME / CONSTANTS
--- ============================================================
-local WIDTH, HEIGHT, HEADER_H = 340, 460, 30
-
-local THEME = {
-    bg      = Color3.fromRGB(18, 18, 22),
-    bg2     = Color3.fromRGB(27, 27, 34),
-    bg3     = Color3.fromRGB(38, 38, 47),
-    stroke  = Color3.fromRGB(55, 55, 66),
-    text    = Color3.fromRGB(230, 230, 235),
-    dim     = Color3.fromRGB(140, 140, 155),
-    accent  = Color3.fromRGB(88, 140, 235),
-    on      = Color3.fromRGB(80, 180, 110),
-    off     = Color3.fromRGB(64, 64, 76),
-    font    = Enum.Font.GothamMedium,
-    fontB   = Enum.Font.GothamBold,
-    mono    = Enum.Font.Code,
-    tween   = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-}
-
--- ============================================================
--- HELPERS
--- ============================================================
-local function new(class, props, children)
-    local o = Instance.new(class)
-    for k, v in pairs(props or {}) do o[k] = v end
-    for _, c in ipairs(children or {}) do c.Parent = o end
-    return o
-end
-
-local function corner(r)
-    return new("UICorner", { CornerRadius = r or UDim.new(0, 6) })
-end
-
-local function label(parent, text, size, pos, align)
-    return new("TextLabel", {
-        Size = size,
-        Position = pos or UDim2.new(),
-        BackgroundTransparency = 1,
-        Text = text,
-        TextColor3 = THEME.text,
-        Font = THEME.font,
-        TextSize = 12,
-        TextXAlignment = align or Enum.TextXAlignment.Left,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        Parent = parent,
-    })
-end
-
-local function isPress(i)
-    return i.UserInputType == Enum.UserInputType.MouseButton1
-        or i.UserInputType == Enum.UserInputType.Touch
-end
-
-local function isMove(i)
-    return i.UserInputType == Enum.UserInputType.MouseMovement
-        or i.UserInputType == Enum.UserInputType.Touch
-end
-
--- Runs fn now (instant) and again whenever this module/key changes.
-local function bind(mod, key, fn)
-    fn(true)
-    VW.track(VW.on("config_changed", function(m, k)
-        if m == mod and k == key then fn(false) end
-    end))
-end
-
-local order = 0
-local function nextOrd()
-    order = order + 1
-    return order
-end
+local M = {}
+M.config = {gui_visible = true, gui_scale = 1.0}
+M.schema = {section = nil, widgets = {}}  -- no self-widgets
 
 -- ============================================================
 -- ROOT
 -- ============================================================
-local gui = new("ScreenGui", {
-    Name = "VW_GUI",
-    ResetOnSpawn = false,
-    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-    DisplayOrder = 999,
-})
-if not pcall(function() gui.Parent = CoreGui end) then
-    gui.Parent = LP:WaitForChild("PlayerGui")
-end
+local gui = Instance.new("ScreenGui")
+gui.Name = "VW_GUI"
+gui.ResetOnSpawn = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.DisplayOrder = 999
+local ok = pcall(function() gui.Parent = CoreGui end)
+if not ok then gui.Parent = LP:WaitForChild("PlayerGui") end
 
-local panel = new("Frame", {
-    Name = "Panel",
-    Size = UDim2.fromOffset(WIDTH, HEIGHT),
-    Position = UDim2.fromOffset(20, 20),
-    BackgroundColor3 = THEME.bg,
-    BorderSizePixel = 0,
-    ClipsDescendants = true,
-    Parent = gui,
-}, {
-    corner(),
-    new("UIStroke", { Color = THEME.stroke, Thickness = 1 }),
-})
-local uiScale = new("UIScale", { Parent = panel })
+local panel = Instance.new("Frame")
+panel.Name = "Panel"
+panel.Size = UDim2.new(0, 320, 0, 480)
+panel.Position = UDim2.new(0, 20, 0, 20)
+panel.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+panel.BackgroundTransparency = 0.05
+panel.BorderSizePixel = 0
+panel.Active = true
+panel.Draggable = true
+panel.Parent = gui
+Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 6)
+local stroke = Instance.new("UIStroke", panel)
+stroke.Color = Color3.fromRGB(60, 60, 70)
+stroke.Thickness = 1
 
--- Header (also the drag handle)
-local header = new("Frame", {
-    Name = "Header",
-    Size = UDim2.new(1, 0, 0, HEADER_H),
-    BackgroundColor3 = THEME.bg2,
-    BorderSizePixel = 0,
-    Parent = panel,
-}, { corner() })
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 26)
+title.BackgroundColor3 = Color3.fromRGB(28, 28, 34)
+title.BorderSizePixel = 0
+title.Text = "  VW Overlay v" .. VW.version
+title.TextColor3 = Color3.fromRGB(230, 230, 230)
+title.Font = Enum.Font.Code
+title.TextSize = 12
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = panel
+Instance.new("UICorner", title).CornerRadius = UDim.new(0, 6)
 
-label(header, "VW Overlay  v" .. VW.version, UDim2.new(1, -40, 1, 0), UDim2.fromOffset(10, 0)).Font = THEME.fontB
+local tabs = Instance.new("Frame")
+tabs.Size = UDim2.new(1, 0, 0, 22)
+tabs.Position = UDim2.new(0, 0, 0, 26)
+tabs.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
+tabs.BorderSizePixel = 0
+tabs.Parent = panel
 
-local minBtn = new("TextButton", {
-    Size = UDim2.fromOffset(24, 24),
-    Position = UDim2.new(1, -28, 0, 3),
-    BackgroundTransparency = 1,
-    Text = "-",
-    TextColor3 = THEME.dim,
-    Font = THEME.fontB,
-    TextSize = 18,
-    AutoButtonColor = false,
-    Parent = header,
-})
+local tab_layout = Instance.new("UIListLayout")
+tab_layout.FillDirection = Enum.FillDirection.Horizontal
+tab_layout.Padding = UDim.new(0, 2)
+tab_layout.Parent = tabs
 
--- Body
-local body = new("Frame", {
-    Size = UDim2.new(1, 0, 1, -HEADER_H),
-    Position = UDim2.fromOffset(0, HEADER_H),
-    BackgroundTransparency = 1,
-    Parent = panel,
-})
+local body = Instance.new("Frame")
+body.Size = UDim2.new(1, 0, 1, -48)
+body.Position = UDim2.new(0, 0, 0, 48)
+body.BackgroundTransparency = 1
+body.Parent = panel
 
-local tabBar = new("Frame", {
-    Size = UDim2.new(1, -12, 0, 26),
-    Position = UDim2.fromOffset(6, 6),
-    BackgroundColor3 = THEME.bg2,
-    BorderSizePixel = 0,
-    Parent = body,
-}, {
-    corner(UDim.new(0, 4)),
-    new("UIListLayout", {
-        FillDirection = Enum.FillDirection.Horizontal,
-        Padding = UDim.new(0, 3),
-        SortOrder = Enum.SortOrder.LayoutOrder,
-    }),
-    new("UIPadding", { PaddingLeft = UDim.new(0, 3), PaddingRight = UDim.new(0, 3) }),
-})
-
-local content = new("Frame", {
-    Size = UDim2.new(1, -12, 1, -40),
-    Position = UDim2.fromOffset(6, 38),
-    BackgroundTransparency = 1,
-    Parent = body,
-})
-
--- Drag
-do
-    local dragging, startInput, startPos = false, nil, nil
-    VW.track(header.InputBegan:Connect(function(i)
-        if isPress(i) and not (i.Position and minBtn.AbsolutePosition and false) then
-            dragging, startInput, startPos = true, i.Position, panel.Position
-        end
-    end))
-    VW.track(UIS.InputChanged:Connect(function(i)
-        if dragging and isMove(i) then
-            local d = i.Position - startInput
-            panel.Position = UDim2.new(
-                startPos.X.Scale, startPos.X.Offset + d.X,
-                startPos.Y.Scale, startPos.Y.Offset + d.Y
-            )
-        end
-    end))
-    VW.track(UIS.InputEnded:Connect(function(i)
-        if isPress(i) then dragging = false end
-    end))
-end
-
--- Minimize
-do
-    local collapsed = false
-    VW.track(minBtn.MouseButton1Click:Connect(function()
-        collapsed = not collapsed
-        body.Visible = not collapsed
-        panel.Size = UDim2.fromOffset(WIDTH, collapsed and HEADER_H or HEIGHT)
-        minBtn.Text = collapsed and "+" or "-"
-    end))
-end
+local pages = {}   -- [section] = ScrollingFrame
 
 -- ============================================================
--- PAGES & TABS
+-- PAGES
 -- ============================================================
-local pages      = {}   -- [section] = ScrollingFrame
-local tabs       = {}   -- [section] = TextButton
-local tabOrder   = {}   -- ordered section names
-local activeSection = nil
-
-local function getPage(section)
+local function page(section)
     if pages[section] then return pages[section] end
-    local sf = new("ScrollingFrame", {
-        Size = UDim2.fromScale(1, 1),
-        BackgroundTransparency = 1,
-        BorderSizePixel = 0,
-        ScrollBarThickness = 3,
-        ScrollBarImageColor3 = THEME.stroke,
-        CanvasSize = UDim2.new(),
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        Visible = false,
-        Parent = content,
-    }, {
-        new("UIListLayout", {
-            Padding = UDim.new(0, 5),
-            SortOrder = Enum.SortOrder.LayoutOrder,
-        }),
-        new("UIPadding", { PaddingRight = UDim.new(0, 6) }),
-    })
-    pages[section] = sf
-    return sf
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Size = UDim2.new(1, -8, 1, -8)
+    scroll.Position = UDim2.new(0, 4, 0, 4)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 4
+    scroll.ScrollBarImageColor3 = Color3.fromRGB(80, 80, 90)
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    scroll.Parent = body
+    local layout = Instance.new("UIListLayout", scroll)
+    layout.Padding = UDim.new(0, 4)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    pages[section] = scroll
+    return scroll
 end
 
-local function relayoutTabs()
-    local n = #tabOrder
-    if n == 0 then return end
-    for _, name in ipairs(tabOrder) do
-        tabs[name].Size = UDim2.new(1 / n, -4, 1, -6)
+local active_page = nil
+local tab_buttons = {}
+
+local function show_page(section)
+    active_page = section
+    for name, p in pairs(pages) do
+        p.Visible = (name == section)
+    end
+    for name, btn in pairs(tab_buttons) do
+        btn.BackgroundColor3 = (name == section) and Color3.fromRGB(60, 90, 150) or Color3.fromRGB(34, 34, 40)
     end
 end
 
-local function selectSection(section)
-    activeSection = section
-    for name, p in pairs(pages) do p.Visible = (name == section) end
-    for name, t in pairs(tabs) do
-        local active = name == section
-        TweenService:Create(t, THEME.tween, {
-            BackgroundColor3 = active and THEME.accent or THEME.bg3,
-            TextColor3 = active and Color3.new(1, 1, 1) or THEME.dim,
-        }):Play()
-    end
-end
-
-local function ensureTab(section)
-    if tabs[section] then return end
-    local b = new("TextButton", {
-        BackgroundColor3 = THEME.bg3,
-        BorderSizePixel = 0,
-        AutoButtonColor = false,
-        Text = section,
-        Font = THEME.font,
-        TextSize = 12,
-        TextColor3 = THEME.dim,
-        Parent = tabBar,
-    }, { corner(UDim.new(0, 4)) })
-    tabs[section] = b
-    table.insert(tabOrder, section)
-    VW.track(b.MouseButton1Click:Connect(function() selectSection(section) end))
-    relayoutTabs()
-    if not activeSection then selectSection(section) end
+local function add_tab(section)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0, 80, 1, 0)
+    btn.BackgroundColor3 = Color3.fromRGB(34, 34, 40)
+    btn.BorderSizePixel = 0
+    btn.Text = section
+    btn.TextColor3 = Color3.fromRGB(230, 230, 230)
+    btn.Font = Enum.Font.Code
+    btn.TextSize = 11
+    btn.Parent = tabs
+    VW.track(btn.MouseButton1Click:Connect(function() show_page(section) end))
+    tab_buttons[section] = btn
 end
 
 -- ============================================================
 -- WIDGETS
 -- ============================================================
-local function row(parent, height)
-    return new("Frame", {
-        Size = UDim2.new(1, 0, 0, height),
-        BackgroundColor3 = THEME.bg2,
-        BorderSizePixel = 0,
-        LayoutOrder = nextOrd(),
-        Parent = parent,
-    }, { corner(UDim.new(0, 4)) })
-end
+local order = 0
+local function next_ord() order = order + 1; return order end
 
-local function toggle(parent, mod, w)
-    local r = row(parent, 28)
-    label(r, w.label, UDim2.new(1, -54, 1, 0), UDim2.fromOffset(10, 0))
+local function make_toggle(parent, module, key, label)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 24)
+    row.BackgroundColor3 = Color3.fromRGB(28, 28, 34)
+    row.BorderSizePixel = 0
+    row.LayoutOrder = next_ord()
+    row.Parent = parent
 
-    local sw = new("TextButton", {
-        Size = UDim2.fromOffset(34, 18),
-        Position = UDim2.new(1, -44, 0.5, -9),
-        BackgroundColor3 = THEME.off,
-        BorderSizePixel = 0,
-        AutoButtonColor = false,
-        Text = "",
-        Parent = r,
-    }, { corner(UDim.new(1, 0)) })
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -40, 1, 0)
+    lbl.Position = UDim2.new(0, 8, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = label
+    lbl.TextColor3 = Color3.fromRGB(230, 230, 230)
+    lbl.Font = Enum.Font.Code
+    lbl.TextSize = 12
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = row
 
-    local knob = new("Frame", {
-        Size = UDim2.fromOffset(14, 14),
-        Position = UDim2.fromOffset(2, 2),
-        BackgroundColor3 = Color3.new(1, 1, 1),
-        BorderSizePixel = 0,
-        Parent = sw,
-    }, { corner(UDim.new(1, 0)) })
+    local box = Instance.new("TextButton")
+    box.Size = UDim2.new(0, 24, 0, 16)
+    box.Position = UDim2.new(1, -32, 0.5, -8)
+    box.BorderSizePixel = 0
+    box.Text = ""
+    box.AutoButtonColor = false
+    box.Parent = row
+    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 3)
 
-    local function refresh(instant)
-        local on = VW.get(mod, w.key) and true or false
-        local info = instant and TweenInfo.new(0) or THEME.tween
-        TweenService:Create(sw, info, { BackgroundColor3 = on and THEME.on or THEME.off }):Play()
-        TweenService:Create(knob, info, {
-            Position = on and UDim2.fromOffset(18, 2) or UDim2.fromOffset(2, 2),
-        }):Play()
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.new(0, 12, 0, 12)
+    knob.BackgroundColor3 = Color3.fromRGB(240, 240, 240)
+    knob.BorderSizePixel = 0
+    knob.Parent = box
+    Instance.new("UICorner", knob).CornerRadius = UDim.new(0, 6)
+
+    local function refresh()
+        local on = VW.get(module, key)
+        box.BackgroundColor3 = on and Color3.fromRGB(80, 180, 100) or Color3.fromRGB(60, 60, 70)
+        knob.Position = on and UDim2.new(0, 10, 0.5, -6) or UDim2.new(0, 2, 0.5, -6)
     end
-
-    VW.track(sw.MouseButton1Click:Connect(function() VW.toggle(mod, w.key) end))
-    bind(mod, w.key, refresh)
+    VW.track(box.MouseButton1Click:Connect(function() VW.toggle(module, key) end))
+    refresh()
+    VW.track(VW.on("config_changed", function(m, k) if m == module and k == key then refresh() end end))
 end
 
-local function slider(parent, mod, w)
-    local min, max, step = w.min or 0, w.max or 100, w.step or 1
-    local r = row(parent, 42)
+local function make_slider(parent, module, key, label, min, max, step, fmt)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 40)
+    row.BackgroundColor3 = Color3.fromRGB(28, 28, 34)
+    row.BorderSizePixel = 0
+    row.LayoutOrder = next_ord()
+    row.Parent = parent
 
-    label(r, w.label, UDim2.new(1, -70, 0, 18), UDim2.fromOffset(10, 4))
-    local valLbl = label(r, "", UDim2.new(0, 60, 0, 18), UDim2.new(1, -70, 0, 4), Enum.TextXAlignment.Right)
-    valLbl.TextColor3 = THEME.accent
-    valLbl.Font = THEME.mono
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -60, 0, 18)
+    lbl.Position = UDim2.new(0, 8, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = label
+    lbl.TextColor3 = Color3.fromRGB(230, 230, 230)
+    lbl.Font = Enum.Font.Code
+    lbl.TextSize = 12
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = row
 
-    local track = new("Frame", {
-        Size = UDim2.new(1, -20, 0, 6),
-        Position = UDim2.new(0, 10, 0, 28),
-        BackgroundColor3 = THEME.bg3,
-        BorderSizePixel = 0,
-        Parent = r,
-    }, { corner(UDim.new(1, 0)) })
+    local val = Instance.new("TextLabel")
+    val.Size = UDim2.new(0, 52, 0, 18)
+    val.Position = UDim2.new(1, -54, 0, 0)
+    val.BackgroundTransparency = 1
+    val.TextColor3 = Color3.fromRGB(120, 180, 255)
+    val.Font = Enum.Font.Code
+    val.TextSize = 12
+    val.TextXAlignment = Enum.TextXAlignment.Right
+    val.Parent = row
 
-    local fill = new("Frame", {
-        Size = UDim2.new(0, 0, 1, 0),
-        BackgroundColor3 = THEME.accent,
-        BorderSizePixel = 0,
-        Parent = track,
-    }, { corner(UDim.new(1, 0)) })
+    local track = Instance.new("Frame")
+    track.Size = UDim2.new(1, -16, 0, 8)
+    track.Position = UDim2.new(0, 8, 0, 24)
+    track.BackgroundColor3 = Color3.fromRGB(50, 50, 60)
+    track.BorderSizePixel = 0
+    track.Parent = row
+    Instance.new("UICorner", track).CornerRadius = UDim.new(0, 4)
 
-    -- Whole bottom strip is the hit area, not just the 6px track
-    local hit = new("TextButton", {
-        Size = UDim2.new(1, 0, 0, 22),
-        Position = UDim2.new(0, 0, 0, 20),
-        BackgroundTransparency = 1,
-        Text = "",
-        AutoButtonColor = false,
-        Parent = r,
-    })
+    local fill = Instance.new("Frame")
+    fill.BackgroundColor3 = Color3.fromRGB(80, 140, 220)
+    fill.BorderSizePixel = 0
+    fill.Parent = track
+    Instance.new("UICorner", fill).CornerRadius = UDim.new(0, 4)
 
-    local function fmtv(v)
-        if w.fmt then
-            local ok, s = pcall(string.format, w.fmt, v)
-            if ok then return s end
+    local hit = Instance.new("TextButton")
+    hit.Size = UDim2.new(1, 0, 0, 20)
+    hit.Position = UDim2.new(0, 0, 0, 18)
+    hit.BackgroundTransparency = 1
+    hit.Text = ""
+    hit.Parent = row
+
+    local function fmt_val(v)
+        if fmt then
+            local ok, text = pcall(string.format, fmt, v)
+            if ok then return text end
         end
         return tostring(v)
     end
 
-    local function refresh(instant)
-        local v = math.clamp(tonumber(VW.get(mod, w.key)) or min, min, max)
-        local a = (max > min) and (v - min) / (max - min) or 0
-        local info = instant and TweenInfo.new(0) or THEME.tween
-        TweenService:Create(fill, info, { Size = UDim2.new(a, 0, 1, 0) }):Play()
-        valLbl.Text = fmtv(v)
+    local function refresh()
+        local v = tonumber(VW.get(module, key)) or min
+        v = math.clamp(v, min, max)
+        fill.Size = UDim2.new((v - min) / (max - min), 0, 1, 0)
+        val.Text = fmt_val(v)
     end
 
     local dragging = false
     local function apply(x)
-        local a = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
-        local v = min + (max - min) * a
-        v = math.floor(v / step + 0.5) * step
-        v = tonumber(string.format("%.6f", math.clamp(v, min, max)))
-        if VW.get(mod, w.key) ~= v then VW.set(mod, w.key, v) end
+        local rel = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+        local raw = min + (max - min) * rel
+        local snap = math.floor(raw / step + 0.5) * step
+        VW.set(module, key, snap)
     end
-
     VW.track(hit.InputBegan:Connect(function(i)
-        if isPress(i) then dragging = true; apply(i.Position.X) end
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            dragging = true; apply(i.Position.X)
+        end
     end))
-    VW.track(UIS.InputChanged:Connect(function(i)
-        if dragging and isMove(i) then apply(i.Position.X) end
+    VW.track(UserInputService.InputChanged:Connect(function(i)
+        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+            apply(i.Position.X)
+        end
     end))
-    VW.track(UIS.InputEnded:Connect(function(i)
-        if isPress(i) then dragging = false end
+    VW.track(UserInputService.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
     end))
-
-    bind(mod, w.key, refresh)
+    refresh()
+    VW.track(VW.on("config_changed", function(m, k) if m == module and k == key then refresh() end end))
 end
 
-local function cycle(parent, mod, w)
-    local opts = w.options or {}
-    local r = row(parent, 28)
-    label(r, w.label, UDim2.new(1, -120, 1, 0), UDim2.fromOffset(10, 0))
+local function make_cycle(parent, module, key, label, options)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 24)
+    row.BackgroundColor3 = Color3.fromRGB(28, 28, 34)
+    row.BorderSizePixel = 0
+    row.LayoutOrder = next_ord()
+    row.Parent = parent
 
-    local btn = new("TextButton", {
-        Size = UDim2.fromOffset(100, 18),
-        Position = UDim2.new(1, -108, 0.5, -9),
-        BackgroundColor3 = THEME.bg3,
-        BorderSizePixel = 0,
-        AutoButtonColor = false,
-        Text = "",
-        TextColor3 = THEME.text,
-        Font = THEME.mono,
-        TextSize = 12,
-        Parent = r,
-    }, { corner(UDim.new(0, 4)) })
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -110, 1, 0)
+    lbl.Position = UDim2.new(0, 8, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = label
+    lbl.TextColor3 = Color3.fromRGB(230, 230, 230)
+    lbl.Font = Enum.Font.Code
+    lbl.TextSize = 12
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = row
 
-    local function step(dir)
-        if #opts == 0 then return end
-        local cur = VW.get(mod, w.key)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0, 100, 0, 18)
+    btn.Position = UDim2.new(1, -108, 0.5, -9)
+    btn.BackgroundColor3 = Color3.fromRGB(50, 50, 60)
+    btn.BorderSizePixel = 0
+    btn.TextColor3 = Color3.fromRGB(230, 230, 230)
+    btn.Font = Enum.Font.Code
+    btn.TextSize = 12
+    btn.Parent = row
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 3)
+
+    local function refresh()
+        btn.Text = tostring(VW.get(module, key))
+    end
+    VW.track(btn.MouseButton1Click:Connect(function()
+        if #options == 0 then return end
+        local cur = VW.get(module, key)
         local idx = 1
-        for i, v in ipairs(opts) do
-            if v == cur then idx = i; break end
-        end
-        idx = ((idx - 1 + dir) % #opts) + 1
-        VW.set(mod, w.key, opts[idx])
-    end
-
-    VW.track(btn.MouseButton1Click:Connect(function() step(1) end))   -- LMB: next
-    VW.track(btn.MouseButton2Click:Connect(function() step(-1) end))  -- RMB: previous
-
-    bind(mod, w.key, function() btn.Text = tostring(VW.get(mod, w.key)) end)
-end
-
-local function button(parent, mod, w)
-    local b = new("TextButton", {
-        Size = UDim2.new(1, 0, 0, 28),
-        BackgroundColor3 = THEME.bg3,
-        BorderSizePixel = 0,
-        AutoButtonColor = false,
-        Text = w.label or tostring(w.key),
-        TextColor3 = THEME.text,
-        Font = THEME.font,
-        TextSize = 12,
-        LayoutOrder = nextOrd(),
-        Parent = parent,
-    }, { corner(UDim.new(0, 4)) })
-
-    VW.track(b.MouseButton1Click:Connect(function()
-        -- Prefer an explicit callback in the schema, else a module method named by key
-        local fn = w.onClick
-        if not fn then
-            local m = VW.modules[mod]
-            fn = m and m[w.key]
-        end
-        if type(fn) == "function" then
-            local ok, err = pcall(fn)
-            if not ok then warn("[VW] button '" .. tostring(w.key) .. "': " .. tostring(err)) end
-        end
+        for i, v in ipairs(options) do if v == cur then idx = i; break end end
+        VW.set(module, key, options[(idx % #options) + 1])
     end))
+    refresh()
+    VW.track(VW.on("config_changed", function(m, k) if m == module and k == key then refresh() end end))
 end
 
-local function sectionHeader(parent, _, w)
-    local r = new("Frame", {
-        Size = UDim2.new(1, 0, 0, 20),
-        BackgroundTransparency = 1,
-        LayoutOrder = nextOrd(),
-        Parent = parent,
-    })
-    local l = label(r, string.upper(w.label or ""), UDim2.new(1, 0, 1, 0), UDim2.fromOffset(4, 0))
-    l.TextColor3 = THEME.dim
-    l.Font = THEME.fontB
-    l.TextSize = 11
-end
-
-local BUILDERS = {
-    toggle  = toggle,
-    slider  = slider,
-    cycle   = cycle,
-    button  = button,
-    section = sectionHeader,
-}
-
-local function buildFromSchema(name, schema)
+local function build_from_schema(module_name, schema)
     if not schema then return end
-    local section = schema.section or name
-    local page = getPage(section)
-    ensureTab(section)
+    local section = schema.section or module_name
+    local p = page(section)
+    if not tab_buttons[section] then add_tab(section) end
     for _, w in ipairs(schema.widgets or {}) do
-        local f = BUILDERS[w.type]
-        if f then f(page, name, w)
-        else warn("[VW] unknown widget type '" .. tostring(w.type) .. "' in module " .. tostring(name)) end
+        if w.type == "toggle" then
+            make_toggle(p, module_name, w.key, w.label)
+        elseif w.type == "slider" then
+            make_slider(p, module_name, w.key, w.label, w.min, w.max, w.step, w.fmt)
+        elseif w.type == "cycle" then
+            make_cycle(p, module_name, w.key, w.label, w.options)
+        elseif w.type == "button" then
+            -- optional
+        end
     end
 end
-
--- ============================================================
--- GUI SETTINGS BINDINGS
--- ============================================================
-bind("gui", "gui_scale", function()
-    uiScale.Scale = tonumber(VW.get("gui", "gui_scale")) or 1
-end)
 
 -- ============================================================
 -- BUILD
 -- ============================================================
 VW.track(VW.on("module_registered", function(name, mod)
-    if mod.schema then buildFromSchema(name, mod.schema) end
+    if mod.schema then build_from_schema(name, mod.schema) end
 end))
 
+-- Retro-build for already-registered modules
 for _, name in ipairs(VW.module_order) do
     local mod = VW.modules[name]
-    if mod and mod.schema then buildFromSchema(name, mod.schema) end
+    if mod.schema then build_from_schema(name, mod.schema) end
 end
 
 -- ============================================================
--- KEYBIND
+-- PANEL TOGGLE
 -- ============================================================
-VW.track(UIS.InputBegan:Connect(function(input, gp)
+VW.track(UserInputService.InputBegan:Connect(function(input, gp)
     if gp then return end
     if input.KeyCode == Enum.KeyCode.Insert then
-        gui.Enabled = not gui.Enabled
+        panel.Visible = not panel.Visible
     end
 end))
 
 -- ============================================================
--- UNLOAD
+-- SHOW FIRST TAB
 -- ============================================================
+for section, _ in pairs(pages) do
+    show_page(section)
+    break
+end
+
 M.unload = function()
     gui:Destroy()
 end
