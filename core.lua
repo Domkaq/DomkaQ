@@ -10,17 +10,17 @@ local CoreGui          = game:GetService("CoreGui")
 local LP = Players.LocalPlayer
 
 local VW = {
-    version    = "2.1.0",
-    modules    = {},          -- [name] = module
-    module_order = {},        -- ordered list of names
-    config     = {},          -- flat config, keys prefixed by module
-    events     = {},          -- [event] = {callbacks}
-    drawing    = {},          -- [id] = drawing object
-    keys       = {},          -- [keybind_name] = Enum.KeyCode
-    _listeners = {},          -- connections for unload
-    _tasks     = {},          -- cancellable task/thread handles
-    _errors    = {},          -- de-duplicated runtime errors
-    _state     = "created",  -- created | running | unloading | unloaded
+    version      = "2.2.0",
+    modules      = {},
+    module_order = {},
+    config       = {},
+    events       = {},
+    drawing      = {},
+    keys         = {},
+    _listeners   = {},
+    _tasks       = {},
+    _errors      = {},
+    _state       = "created",
 }
 
 _G.VW = VW
@@ -60,16 +60,51 @@ function VW.log(scope, message)
     warn("VW [" .. tostring(scope) .. "]: " .. tostring(message))
 end
 
+local function resolve_global(name)
+    local value = rawget(_G, name)
+    if value ~= nil then return value end
+
+    local ok_genv, genv = pcall(function()
+        if type(getgenv) == "function" then return getgenv() end
+        return nil
+    end)
+    if ok_genv and type(genv) == "table" and genv[name] ~= nil then
+        return genv[name]
+    end
+
+    local ok_env, env = pcall(function()
+        if type(getfenv) == "function" then return getfenv(0) end
+        return nil
+    end)
+    if ok_env and type(env) == "table" and env[name] ~= nil then
+        return env[name]
+    end
+
+    -- syn / script-ware / krnl namespaces
+    for _, ns_name in ipairs({"syn", "synapse", "ScriptWare", "krnl"}) do
+        local ok_ns, ns = pcall(function() return rawget(_G, ns_name) end)
+        if ok_ns and type(ns) == "table" and ns[name] ~= nil then
+            return ns[name]
+        end
+    end
+
+    return nil
+end
+
+VW.resolve_global = resolve_global
+
 VW.capabilities = {
-    drawing = rawget(_G, "Drawing") ~= nil,
-    hookfunction = type(rawget(_G, "hookfunction")) == "function",
-    task = type(rawget(_G, "task")) == "table",
+    drawing        = resolve_global("Drawing") ~= nil,
+    hookfunction   = type(resolve_global("hookfunction")) == "function",
+    hookmetamethod = type(resolve_global("hookmetamethod")) == "function",
+    task           = type(resolve_global("task")) == "table",
 }
 
 function VW.safe_hook(original, replacement)
-    if not VW.capabilities.hookfunction then return false end
     if type(original) ~= "function" or type(replacement) ~= "function" then return false end
-    local ok = pcall(rawget(_G, "hookfunction"), original, replacement)
+    local hook_api = resolve_global("hookfunction")
+    if type(hook_api) ~= "function" then return false end
+    local ok = pcall(hook_api, original, replacement)
     return ok
 end
 
@@ -125,7 +160,6 @@ end
 -- MODULE REGISTRY
 -- ============================================================
 function VW.register_module(name, mod)
-    -- mod: { config = {defaults}, schema = {widgets}, init = fn, tick = fn, unload = fn }
     if type(name) ~= "string" or name == "" or type(mod) ~= "table" then
         VW.log("registry", "invalid module registration")
         return false
@@ -147,13 +181,16 @@ end
 -- ============================================================
 -- DRAWING WRAPPER
 -- ============================================================
-local DrawingAPI = rawget(_G, "Drawing")
+local function current_drawing_api()
+    return resolve_global("Drawing")
+end
 
 function VW.new_drawing(id, class, props)
-    if not DrawingAPI then return nil end
+    local api = current_drawing_api()
+    if not api then return nil end
     if type(id) ~= "string" or id == "" then return nil end
     VW.free_drawing(id)
-    local ok, obj = pcall(DrawingAPI.new, class)
+    local ok, obj = pcall(api.new, class)
     if not ok then return nil end
     for k, v in pairs(props or {}) do pcall(function() obj[k] = v end) end
     pcall(function() obj.Visible = true end)
@@ -252,7 +289,6 @@ function VW.util.equipped_tool(player)
     return char:FindFirstChildOfClass("Tool")
 end
 
--- Remotes catalog — walks known folders.
 function VW.util.scan_remotes()
     local out = {}
     local rs = game:GetService("ReplicatedStorage")
@@ -278,6 +314,12 @@ function VW.util.scan_remotes()
 end
 
 VW.remotes = VW.util.scan_remotes()
+
+function VW.rescan_remotes()
+    VW.remotes = VW.util.scan_remotes()
+    VW.emit("remotes_rescanned")
+    return VW.remotes
+end
 
 -- ============================================================
 -- KEYBINDS
@@ -306,14 +348,30 @@ VW.track(UserInputService.InputBegan:Connect(function(input, gp)
 end))
 
 -- ============================================================
--- aTICK LOOP
+-- TICK LOOP
 -- ============================================================
 local render_conn, heartbeat_conn
+
+local function rescan_later()
+    if next(VW.remotes) == nil then
+        task.delay(3, function()
+            if VW._state ~= "running" then return end
+            VW.rescan_remotes()
+            local aim = VW.modules.aim
+            if aim and aim.retry_hooks then pcall(aim.retry_hooks) end
+            local exploits = VW.modules.exploits
+            if exploits and exploits.retry_hooks then pcall(exploits.retry_hooks) end
+        end)
+    end
+end
 
 function VW.boot()
     if VW._state == "running" then return false end
     if VW._state == "unloading" or VW._state == "unloaded" then return false end
     VW._state = "running"
+
+    VW.rescan_remotes()
+
     render_conn = RunService.RenderStepped:Connect(function(dt)
         for _, name in ipairs(VW.module_order) do
             local m = VW.modules[name]
@@ -330,6 +388,8 @@ function VW.boot()
             end
         end
     end)
+
+    rescan_later()
     VW.emit("booted")
     return true
 end
