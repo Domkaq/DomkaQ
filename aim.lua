@@ -326,6 +326,11 @@ end
 local function install_hooks()
     if hooked then return end
     hooked = true
+    if not VW.capabilities or not VW.capabilities.hookfunction then
+        state.hook_status["*"] = "unsupported"
+        return
+    end
+    local failed = 0
     for _, name in ipairs(VW.config.aim.silent_remotes) do
         local r = VW.remotes[name]
         if r and (r:IsA("RemoteEvent") or r:IsA("RemoteFunction")) then
@@ -335,9 +340,12 @@ local function install_hooks()
             local ok = VW.safe_hook(orig, make_wrapper(r, orig))
             state.hook_status[name] = ok and "installed" or "failed"
             if not ok then
-                warn("VW silent: failed hook " .. name)
+                failed = failed + 1
             end
         end
+    end
+    if failed > 0 then
+        VW.log("silent", failed .. " hook(s) unavailable; silent mode remains disabled for those remotes")
     end
 end
 
