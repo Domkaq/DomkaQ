@@ -1,13 +1,9 @@
--- VW visuals module: ESP, FOV circle, tracer.
--- Drawing path first; native Highlight + BillboardGui fallback if Drawing is
--- missing or any drawing object comes back nil.
-
+-- VW visuals module v3.2.0 — ESP, FOV circle, tracer, native fallback.
 local VW = _G.VW
 if not VW then error("VW: load core.lua first") end
 
 local Players = game:GetService("Players")
-local LP      = Players.LocalPlayer
-
+local LP = Players.LocalPlayer
 local M = {}
 
 M.config = {
@@ -18,19 +14,20 @@ M.config = {
     esp_health     = true,
     esp_weapon     = true,
     esp_distance   = true,
-    esp_max_dist   = 1200,
+    esp_max_dist   = 1500,
     esp_team_check = true,
-    esp_use_native = false,   -- force native fallback if true
-    esp_fill       = true,    -- native highlight fill
+    esp_use_native = false,
+    esp_fill       = true,
+    esp_head_offset = 0.0,     -- 0 = align with aim bone
 
-    fov_circle        = true,
-    fov_radius        = 140,
-    fov_color         = {255, 255, 255},
+    fov_circle     = true,
+    fov_radius     = 140,
+    fov_color      = {255, 255, 255},
 
-    tracer_enabled    = true,
-    tracer_color      = {255, 80, 80},
-    tracer_width      = 1.5,
-    tracer_from       = "camera",
+    tracer_enabled = true,
+    tracer_color   = {255, 80, 80},
+    tracer_width   = 1.5,
+    tracer_from    = "camera",
 }
 
 M.schema = {
@@ -54,9 +51,6 @@ M.schema = {
     },
 }
 
--- ============================================================
--- STATE
--- ============================================================
 local buckets = {}
 local native_buckets = {}
 local last_mode = nil
@@ -70,9 +64,6 @@ local function rgb(values, fallback)
     )
 end
 
--- ============================================================
--- DRAWING BUCKET
--- ============================================================
 local function new_bucket(player)
     local b = {
         player   = player,
@@ -112,9 +103,6 @@ local function free_bucket(player)
     buckets[player] = nil
 end
 
--- ============================================================
--- NATIVE BUCKET
--- ============================================================
 local function free_native_bucket(player)
     local n = native_buckets[player]
     if not n then return end
@@ -126,36 +114,29 @@ end
 local function draw_native_player(player)
     local cfg = VW.config.visuals
     if not cfg.esp_enabled or not VW.util.is_alive(player, cfg.esp_team_check) then
-        free_native_bucket(player)
-        return
+        free_native_bucket(player); return
     end
-
     local char = player.Character
     local head = char and (char:FindFirstChild("Head") or char:FindFirstChild("UpperTorso"))
     local root = char and char:FindFirstChild("HumanoidRootPart")
     local camera = VW.util.camera()
     if not char or not head or not root or not camera then
-        free_native_bucket(player)
-        return
+        free_native_bucket(player); return
     end
-
     local distance = (camera.CFrame.Position - head.Position).Magnitude
-    if distance > (tonumber(cfg.esp_max_dist) or 1200) then
-        free_native_bucket(player)
-        return
+    if distance > (tonumber(cfg.esp_max_dist) or 1500) then
+        free_native_bucket(player); return
     end
-
     local native = native_buckets[player]
     if not native or native.character ~= char then
         free_native_bucket(player)
-        local highlight = Instance.new("Highlight")
-        highlight.Name = "VW_ESP_HL_" .. player.UserId
-        highlight.Adornee = char
-        highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-        highlight.FillTransparency = 0.78
-        highlight.OutlineTransparency = 0
-        highlight.Parent = char
-
+        local h = Instance.new("Highlight")
+        h.Name = "VW_ESP_HL_" .. player.UserId
+        h.Adornee = char
+        h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        h.FillTransparency = 0.78
+        h.OutlineTransparency = 0
+        h.Parent = char
         local playerGui = LP:FindFirstChildOfClass("PlayerGui") or LP:WaitForChild("PlayerGui")
         local gui = Instance.new("BillboardGui")
         gui.Name = "VW_ESP_BB_" .. player.UserId
@@ -165,7 +146,6 @@ local function draw_native_player(player)
         gui.AlwaysOnTop = true
         gui.ResetOnSpawn = false
         gui.Parent = playerGui
-
         local label = Instance.new("TextLabel")
         label.BackgroundTransparency = 1
         label.Size = UDim2.fromScale(1, 1)
@@ -176,18 +156,15 @@ local function draw_native_player(player)
         label.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
         label.TextWrapped = true
         label.Parent = gui
-
-        native = {character = char, highlight = highlight, gui = gui, label = label}
+        native = {character = char, highlight = h, gui = gui, label = label}
         native_buckets[player] = native
     end
-
     local color = rgb(cfg.fov_color, {255, 255, 255})
     native.highlight.Enabled = cfg.esp_box or cfg.esp_skeleton or cfg.esp_name
     native.highlight.FillColor = color
     native.highlight.OutlineColor = color
     native.highlight.FillTransparency = cfg.esp_fill and 0.78 or 1
     native.label.Visible = cfg.esp_name or cfg.esp_health or cfg.esp_weapon or cfg.esp_distance
-
     local hum = VW.util.get_humanoid(char)
     local parts = {}
     if cfg.esp_name then table.insert(parts, player.DisplayName .. " (@" .. player.Name .. ")") end
@@ -200,9 +177,6 @@ local function draw_native_player(player)
     native.label.Text = table.concat(parts, "\n")
 end
 
--- ============================================================
--- SKELETON
--- ============================================================
 local function skeleton_pairs(char)
     local function find(names)
         for _, n in ipairs(names) do
@@ -230,25 +204,21 @@ local function skeleton_pairs(char)
     return pairs_
 end
 
--- ============================================================
--- DRAWING RENDER
--- ============================================================
 local function draw_player(player)
     local cfg = VW.config.visuals
     if not cfg.esp_enabled then free_bucket(player); return end
     if not VW.util.is_alive(player, cfg.esp_team_check) then free_bucket(player); return end
-
     local char = player.Character
     local head = char:FindFirstChild("Head") or char:FindFirstChild("UpperTorso")
     local hrp  = char:FindFirstChild("HumanoidRootPart")
     if not head or not hrp then free_bucket(player); return end
 
-    local head_pos = head.Position + Vector3.new(0, 0.5, 0)
+    -- FIX: align head_pos with aim bone exactly
+    local head_pos = head.Position + Vector3.new(0, tonumber(cfg.esp_head_offset) or 0, 0)
     local foot_pos = Vector3.new(hrp.Position.X, hrp.Position.Y - 3, hrp.Position.Z)
     local s_head, on1 = VW.util.world_to_screen(head_pos)
     local s_foot, on2 = VW.util.world_to_screen(foot_pos)
     if not on1 and not on2 then free_bucket(player); return end
-
     local dist = (VW.util.camera().CFrame.Position - head_pos).Magnitude
     if dist > cfg.esp_max_dist then free_bucket(player); return end
 
@@ -332,8 +302,7 @@ local function draw_player(player)
                 local p2, ok2 = VW.util.world_to_screen(pr[2].Position)
                 l.Visible = ok1 and ok2
                 if ok1 and ok2 then
-                    l.From = p1
-                    l.To = p2
+                    l.From = p1; l.To = p2
                     l.Color = Color3.fromRGB(255, 255, 255)
                 end
             end
@@ -378,16 +347,13 @@ end
 
 function M.render()
     if not VW.util.camera() then return end
-
     local cfg = VW.config.visuals
     local want_native = cfg.esp_use_native or not VW.drawing_available()
-
     if want_native ~= last_mode then
         for p, _ in pairs(buckets) do free_bucket(p) end
         for p, _ in pairs(native_buckets) do free_native_bucket(p) end
         last_mode = want_native
     end
-
     if want_native then
         for _, player in ipairs(Players:GetPlayers()) do
             if player ~= LP then draw_native_player(player) end
@@ -403,17 +369,13 @@ end
 function M.unload()
     for p, _ in pairs(buckets) do free_bucket(p) end
     for p, _ in pairs(native_buckets) do free_native_bucket(p) end
-    buckets = {}
-    native_buckets = {}
+    buckets = {}; native_buckets = {}
     VW.free_drawing_prefix("fov_circle")
     VW.free_drawing_prefix("esp_")
 end
 
 VW.track(Players.PlayerRemoving:Connect(function(p) free_bucket(p); free_native_bucket(p) end))
 
--- ============================================================
--- KEYBINDS
--- ============================================================
 VW.bind_key("esp_toggle", Enum.KeyCode.F1)
 VW.on("key", function(name)
     if name == "esp_toggle" then VW.toggle("visuals", "esp_enabled") end
