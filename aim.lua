@@ -1,28 +1,25 @@
--- VW aim module: aimbot (smooth/rage/silent), silent remote hook, triggerbot.
--- Hold state comes from VW.key_down (InputBegan/InputEnded tracker), so it
--- works even when the game marks E/Q/R as processed.
-
+-- VW aim module v3.2.0 — aimbot, silent aim, triggerbot.
 local VW = _G.VW
 if not VW then error("VW: load core.lua first") end
 
 local Players          = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local LP               = Players.LocalPlayer
-
 local M = {}
 
 M.config = {
     aim_enabled       = true,
     aim_mode          = "smooth",
     aim_bone          = "Head",
-    aim_smooth        = 0.22,
+    aim_smooth        = 0.35,
     aim_fov           = 140,
-    aim_visible_only  = true,
-    aim_prediction    = true,
+    aim_visible_only  = false,
+    aim_prediction    = false,
     aim_prediction_scale = 1.0,
 
     silent_enabled    = true,
     silent_bone       = "Head",
+    silent_fov        = 140,
     silent_remotes    = {
         "FireRifle","FirePistol","FireSniper","FireSMG","FireLMG","FireDMR",
         "FireShotgun","FireHandCannon","FireAA","FireFlame","FireRocket",
@@ -31,19 +28,20 @@ M.config = {
     },
 
     trigger_enabled       = true,
-    trigger_auto          = true,     -- fire without holding R when target in trigger_fov
+    trigger_auto          = true,
     trigger_delay_ms      = 30,
     trigger_range         = 500,
     trigger_fov           = 60,
+    trigger_fire_hitclaim = true,
 
     target_lock_enabled   = true,
     target_lock_grace_ms  = 180,
     target_switch_margin  = 0.12,
     target_screen_weight  = 0.70,
     target_distance_weight = 0.30,
-    aim_max_distance      = 1200,
+    aim_max_distance      = 1500,
 
-    prediction_mode       = "adaptive",
+    prediction_mode       = "off",
     projectile_speed      = 300,
     latency_ms            = 0,
     max_prediction        = 0.35,
@@ -65,8 +63,10 @@ M.schema = {
         {type="slider", key="aim_prediction_scale", label="Prediction scale", min=0, max=3, step=0.05, fmt="%.2f"},
         {type="toggle", key="silent_enabled", label="Silent aim"},
         {type="cycle",  key="silent_bone",    label="Silent bone",  options={"Head","UpperTorso","HumanoidRootPart"}},
+        {type="slider", key="silent_fov",     label="Silent FOV",   min=30,   max=400, step=5,    fmt="%d°"},
         {type="toggle", key="trigger_enabled",label="Triggerbot"},
         {type="toggle", key="trigger_auto",   label="Trigger auto (no key)"},
+        {type="toggle", key="trigger_fire_hitclaim", label="Trigger fires HitClaim"},
         {type="slider", key="trigger_delay_ms", label="Trigger delay", min=0,  max=500,  step=5,  fmt="%dms"},
         {type="slider", key="trigger_range",  label="Trigger range",  min=50, max=2000, step=50, fmt="%dm"},
         {type="slider", key="trigger_fov",    label="Trigger FOV",    min=5,  max=180,  step=5,  fmt="%d°"},
@@ -87,17 +87,15 @@ local state = {
     phase = "idle",
     target = nil,
     target_score = math.huge,
-    acquired_at = 0,
     last_seen = 0,
-    last_switch = 0,
     hook_status = {},
 }
 
-local function number(value, fallback, min, max)
-    value = tonumber(value) or fallback
-    if min then value = math.max(min, value) end
-    if max then value = math.min(max, value) end
-    return value
+local function number(v, fb, mn, mx)
+    v = tonumber(v) or fb
+    if mn then v = math.max(mn, v) end
+    if mx then v = math.min(mx, v) end
+    return v
 end
 
 local function get_part(player, bone)
@@ -105,69 +103,43 @@ local function get_part(player, bone)
     return VW.util.get_part(player.Character, bone)
 end
 
-local function target_is_valid(player, bone, max_dist, require_visible)
+local function target_is_valid(player, bone, max_dist, vis)
     if not player or not VW.util.is_alive(player, true) then return false end
     local part = get_part(player, bone)
-    local camera = VW.util.camera()
-    if not part or not camera then return false end
-    local distance = (part.Position - camera.CFrame.Position).Magnitude
-    if distance > number(max_dist, 1200, 1, 10000) then return false end
-    if require_visible and not VW.util.ray_visible(nil, part.Position, player.Character) then return false end
+    local cam = VW.util.camera()
+    if not part or not cam then return false end
+    local d = (part.Position - cam.CFrame.Position).Magnitude
+    if d > number(max_dist, 1500, 1, 10000) then return false end
+    if vis and not VW.util.ray_visible(nil, part.Position, player.Character) then return false end
     return true
-end
-
-local function target_velocity(part)
-    if not part then return Vector3.new() end
-    local velocity = part.AssemblyLinearVelocity or part.Velocity
-    return typeof(velocity) == "Vector3" and velocity or Vector3.new()
-end
-
-local function prediction_time(distance)
-    local cfg = VW.config.aim
-    local mode = cfg.prediction_mode or "adaptive"
-    if mode == "off" then return 0 end
-    if mode == "fixed" then
-        return number(cfg.max_prediction, 0.1, 0, 2)
-    end
-    local speed = number(cfg.projectile_speed, 300, 1, 10000)
-    local latency = number(cfg.latency_ms, 0, 0, 1000) / 1000
-    return math.min(number(cfg.max_prediction, 0.35, 0, 2), distance / speed + latency)
 end
 
 local function target_position(player, bone)
     local char = player.Character
     if not char then return nil end
-    local camera = VW.util.camera()
-    if not camera then return nil end
+    local cam = VW.util.camera()
+    if not cam then return nil end
     local part = char:FindFirstChild(bone) or char:FindFirstChild("HumanoidRootPart")
     if not part then return nil end
-    local pos = part.Position
-    if VW.get("aim", "aim_prediction") and (VW.get("aim", "prediction_mode") or "adaptive") ~= "off" then
-        local d = (pos - camera.CFrame.Position).Magnitude
-        local lead = prediction_time(d) * number(VW.get("aim", "aim_prediction_scale"), 1, 0, 5)
-        pos = pos + target_velocity(part) * lead
-    end
-    return pos
+    return part.Position
 end
 
 local function pick_target(bone, fov_deg, max_dist)
-    local camera = VW.util.camera()
-    if not camera then return nil end
+    local cam = VW.util.camera()
+    if not cam then return nil end
     local center = VW.util.screen_center()
     local fov_px = VW.util.fov_pixels(fov_deg)
     local best, best_score = nil, math.huge
-    local vis_only = VW.get("aim", "aim_visible_only")
+    local vis = VW.get("aim", "aim_visible_only")
     local cfg = VW.config.aim
-    max_dist = number(max_dist, cfg.aim_max_distance or 1200, 1, 10000)
+    max_dist = number(max_dist, cfg.aim_max_distance or 1500, 1, 10000)
 
-    if cfg.target_lock_enabled and target_is_valid(state.target, bone, max_dist, vis_only) then
+    if cfg.target_lock_enabled and target_is_valid(state.target, bone, max_dist, vis) then
         local locked_part = get_part(state.target, bone)
         local locked_screen, locked_on = VW.util.world_to_screen(locked_part.Position)
         if locked_on then
-            local locked_delta = (locked_screen - center).Magnitude
-            if locked_delta <= fov_px then
-                state.phase = "locked"
-                state.last_seen = os.clock()
+            if (locked_screen - center).Magnitude <= fov_px then
+                state.phase = "locked"; state.last_seen = os.clock()
                 return state.target
             end
         end
@@ -177,10 +149,10 @@ local function pick_target(bone, fov_deg, max_dist)
         state.target = nil
     end
 
-    local screen_weight = number(cfg.target_screen_weight, 0.7, 0, 1)
-    local distance_weight = number(cfg.target_distance_weight, 0.3, 0, 1)
-    local weight_total = math.max(screen_weight + distance_weight, 0.001)
-    screen_weight, distance_weight = screen_weight / weight_total, distance_weight / weight_total
+    local sw = number(cfg.target_screen_weight, 0.7, 0, 1)
+    local dw = number(cfg.target_distance_weight, 0.3, 0, 1)
+    local tw = math.max(sw + dw, 0.001)
+    sw, dw = sw / tw, dw / tw
 
     for _, player in ipairs(Players:GetPlayers()) do
         if VW.util.is_alive(player, true) then
@@ -190,17 +162,14 @@ local function pick_target(bone, fov_deg, max_dist)
                 if on then
                     local d = (sp - center).Magnitude
                     if d <= fov_px then
-                        local wd = (part.Position - camera.CFrame.Position).Magnitude
+                        local wd = (part.Position - cam.CFrame.Position).Magnitude
                         if wd <= max_dist then
-                            if (not vis_only) or VW.util.ray_visible(nil, part.Position, player.Character) then
-                                local screen_score = math.clamp(d / math.max(fov_px, 1), 0, 1)
-                                local distance_score = math.clamp(wd / max_dist, 0, 1)
-                                local score = screen_score * screen_weight + distance_score * distance_weight
+                            if (not vis) or VW.util.ray_visible(nil, part.Position, player.Character) then
+                                local sscore = math.clamp(d / math.max(fov_px, 1), 0, 1)
+                                local dscore = math.clamp(wd / max_dist, 0, 1)
+                                local score = sscore * sw + dscore * dw
                                 if player == state.target then score = score * 0.75 end
-                                if score < best_score then
-                                    best = player
-                                    best_score = score
-                                end
+                                if score < best_score then best = player; best_score = score end
                             end
                         end
                     end
@@ -213,9 +182,7 @@ local function pick_target(bone, fov_deg, max_dist)
         if state.target and state.target ~= best and state.target_score < math.huge and best_score > state.target_score * (1 - margin) then
             best = state.target
         end
-        if state.target ~= best then state.last_switch = os.clock() end
         state.target, state.target_score = best, best_score
-        state.acquired_at = state.acquired_at > 0 and state.acquired_at or os.clock()
         state.last_seen = os.clock()
         state.phase = "locked"
     else
@@ -224,26 +191,16 @@ local function pick_target(bone, fov_deg, max_dist)
     return best
 end
 
-function M.target_position(player, bone)
-    return target_position(player, bone)
-end
+function M.target_position(p, b) return target_position(p, b) end
+function M.pick_target(b, f, d) return pick_target(b, f, d) end
 
-function M.pick_target(bone, fov_deg, max_dist)
-    return pick_target(bone, fov_deg, max_dist)
-end
-
--- ============================================================
--- AIMBOT
--- ============================================================
 local function do_aim()
     local cfg = VW.config.aim
     if cfg.aim_mode == "silent" then return end
-
     local target = pick_target(cfg.aim_bone, cfg.aim_fov, cfg.aim_max_distance)
     if not target then return end
     local pos = target_position(target, cfg.aim_bone)
     if not pos then return end
-
     local cam = VW.util.camera()
     if not cam then return end
     local offset = pos - cam.CFrame.Position
@@ -253,7 +210,7 @@ local function do_aim()
     else
         local current = cam.CFrame.LookVector
         local desired = offset.Unit
-        local alpha = number(cfg.aim_smooth, 0.22, 0.001, 1)
+        local alpha = number(cfg.aim_smooth, 0.35, 0.001, 1)
         if cfg.humanized_smoothing then
             alpha = math.min(alpha, number(cfg.max_turn_rate, 12, 0.1, 180) * 0.0167)
         end
@@ -270,7 +227,6 @@ end
 -- ============================================================
 local orig_methods = {}
 local hooked = false
-
 M.remote_adapters = {}
 
 local function is_silent_active()
@@ -281,23 +237,33 @@ local function rewrite_args(args, pos, remote)
     local out = {}
     local rules = remote and M.remote_adapters[remote.Name]
     if rules then
-        for i, value in ipairs(args) do out[i] = value end
-        for _, index in ipairs(rules.position_indices or {}) do out[index] = pos end
-        for _, index in ipairs(rules.cframe_indices or {}) do
-            local original = args[index]
-            if typeof(original) == "CFrame" then out[index] = CFrame.lookAt(original.Position, pos) end
+        for i, v in ipairs(args) do out[i] = v end
+        for _, idx in ipairs(rules.position_indices or {}) do out[idx] = pos end
+        for _, idx in ipairs(rules.cframe_indices or {}) do
+            local o = args[idx]
+            if typeof(o) == "CFrame" then out[idx] = CFrame.lookAt(o.Position, pos) end
         end
         return out
     end
+
+    for i = 1, #args do out[i] = args[i] end
+    local vectors = {}
     for i = 1, #args do
-        local a = args[i]
-        local t = typeof(a)
-        if t == "Vector3" then
-            out[i] = pos
-        elseif t == "CFrame" then
-            out[i] = CFrame.lookAt(a.Position, pos)
-        else
-            out[i] = a
+        if typeof(args[i]) == "Vector3" then table.insert(vectors, i) end
+    end
+    if #vectors == 0 then
+        return out
+    elseif #vectors == 1 then
+        out[vectors[1]] = pos
+    else
+        local origin = args[vectors[1]]
+        local dir = pos - origin
+        if dir.Magnitude < 0.001 then dir = Vector3.new(0, 0, -1) end
+        out[vectors[2]] = dir.Unit
+    end
+    for i = 1, #args do
+        if typeof(args[i]) == "CFrame" then
+            out[i] = CFrame.lookAt(args[i].Position, pos)
         end
     end
     return out
@@ -307,12 +273,14 @@ local function make_wrapper(remote, orig)
     return function(self, ...)
         local args = {...}
         if is_silent_active() then
-            local target = pick_target(VW.get("aim", "silent_bone"), VW.get("aim", "aim_fov"), VW.get("aim", "aim_max_distance"))
+            local target = pick_target(
+                VW.get("aim", "silent_bone"),
+                VW.get("aim", "silent_fov") or VW.get("aim", "aim_fov"),
+                VW.get("aim", "aim_max_distance")
+            )
             if target then
                 local pos = target_position(target, VW.get("aim", "silent_bone"))
-                if pos then
-                    args = rewrite_args(args, pos, remote)
-                end
+                if pos then args = rewrite_args(args, pos, remote) end
             end
         end
         return orig(self, table.unpack(args))
@@ -321,17 +289,16 @@ end
 
 local function install_hooks()
     if hooked then return end
-    hooked = true
     if not VW.capabilities or not VW.capabilities.hookfunction then
         state.hook_status["*"] = "unsupported"
-        VW.log("aim", "hookfunction unavailable; silent aim disabled")
         return
     end
+    hooked = true
     local failed = 0
     for _, name in ipairs(VW.config.aim.silent_remotes) do
         local r = VW.remotes[name]
-        if r and (r:IsA("RemoteEvent") or r:IsA("RemoteFunction")) then
-            local method = r:IsA("RemoteEvent") and "FireServer" or "InvokeServer"
+        if r and (r:IsA("RemoteEvent") or r:IsA("RemoteFunction") or r:IsA("UnreliableRemoteEvent")) then
+            local method = r:IsA("RemoteFunction") and "InvokeServer" or "FireServer"
             local orig = r[method]
             orig_methods[r] = {method = method, orig = orig}
             local ok = VW.safe_hook(orig, make_wrapper(r, orig))
@@ -339,15 +306,11 @@ local function install_hooks()
             if not ok then failed = failed + 1 end
         end
     end
-    if failed > 0 then
-        VW.log("aim", failed .. " hook(s) unavailable; silent mode remains disabled for those remotes")
-    end
+    if failed > 0 then VW.log("aim", failed .. " silent hooks failed") end
 end
 
 local function remove_hooks()
-    for r, info in pairs(orig_methods) do
-        VW.safe_hook(r[info.method], info.orig)
-    end
+    for r, info in pairs(orig_methods) do VW.safe_hook(r[info.method], info.orig) end
     orig_methods = {}
     hooked = false
 end
@@ -379,78 +342,67 @@ local function tool_remote()
     return "FireRifle"
 end
 
+local function trigger_fire_once(target, part)
+    local cam = VW.util.camera()
+    local origin = cam.CFrame.Position
+    local dir = (part.Position - origin).Unit
+    local remote_name = tool_remote()
+    local r = VW.remotes[remote_name]
+    local fired = false
+
+    if r and (r:IsA("RemoteEvent") or r:IsA("UnreliableRemoteEvent")) then
+        -- try multiple arg shapes
+        pcall(function() r:FireServer(part.Position) end)
+        pcall(function() r:FireServer(origin, dir) end)
+        pcall(function() r:FireServer(origin, part.Position) end)
+        pcall(function() r:FireServer(part) end)
+        fired = true
+    end
+
+    if VW.get("aim", "trigger_fire_hitclaim") then
+        local hc = VW.remotes["HitClaim"]
+        if hc and (hc:IsA("RemoteEvent") or hc:IsA("UnreliableRemoteEvent")) then
+            pcall(function() hc:FireServer(target, part, part.Position) end)
+        end
+    end
+    return fired
+end
+
 local function do_trigger()
     local cfg = VW.config.aim
     if not cfg.trigger_enabled then return end
     local hold = VW.key_down("trigger_hold")
     if not hold and not cfg.trigger_auto then return end
-
     local now = os.clock() * 1000
     if now - last_trigger < cfg.trigger_delay_ms then return end
-
     local target = pick_target(cfg.aim_bone, cfg.trigger_fov or cfg.aim_fov, cfg.trigger_range)
     if not target then return end
     local part = VW.util.get_part(target.Character, cfg.aim_bone)
     if not part then return end
     if cfg.aim_visible_only and not VW.util.ray_visible(nil, part.Position, target.Character) then return end
-
     last_trigger = now
-    local r = VW.remotes[tool_remote()]
-    if r and r:IsA("RemoteEvent") then
-        pcall(function() r:FireServer(part.Position) end)
-    end
+    trigger_fire_once(target, part)
 end
-
--- ============================================================
--- RENDER
--- ============================================================
-local aim_key = Enum.KeyCode.E
-local silence_key = Enum.KeyCode.Q
-local trigger_key = Enum.KeyCode.R
 
 function M.render()
     if not VW.util.camera() then return end
-
-    if VW.key_down("aim_hold") and VW.get("aim", "aim_enabled") then
-        do_aim()
-    end
+    if VW.key_down("aim_hold") and VW.get("aim", "aim_enabled") then do_aim() end
     do_trigger()
 end
 
 function M.init()
-    state.phase = "idle"
-    state.target = nil
+    state.phase = "idle"; state.target = nil
     install_hooks()
 end
 
-function M.retry_hooks()
-    remove_hooks()
-    install_hooks()
-    return state.hook_status
-end
+function M.retry_hooks() remove_hooks(); install_hooks(); return state.hook_status end
+function M.unload() state.phase = "unloading"; state.target = nil; remove_hooks() end
+function M.get_state() return state end
+function M.clear_target() state.target = nil; state.target_score = math.huge; state.phase = "idle" end
 
-function M.unload()
-    state.phase = "unloading"
-    state.target = nil
-    remove_hooks()
-end
-
-function M.get_state()
-    return state
-end
-
-function M.clear_target()
-    state.target = nil
-    state.target_score = math.huge
-    state.phase = "idle"
-end
-
--- ============================================================
--- KEYBINDS
--- ============================================================
-VW.bind_key("aim_hold",     aim_key)
-VW.bind_key("silent_hold",  silence_key)
-VW.bind_key("trigger_hold", trigger_key)
+VW.bind_key("aim_hold",     Enum.KeyCode.E)
+VW.bind_key("silent_hold",  Enum.KeyCode.Q)
+VW.bind_key("trigger_hold", Enum.KeyCode.R)
 
 VW.on("key", function(name)
     if name == "aim_mode_cycle" then
@@ -468,6 +420,8 @@ VW.on("config_changed", function(module, key)
         M.clear_target()
     end
 end)
+
+VW.on("remotes_rescanned", function() M.retry_hooks() end)
 
 VW.bind_key("aim_mode_cycle", Enum.KeyCode.F3)
 
