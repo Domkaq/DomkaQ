@@ -1,5 +1,5 @@
--- VW gui module: auto-builds panel from registered modules' schema.
--- Widget types: toggle, slider, cycle, button, section.
+-- VW gui module: panel with tabs, widgets, keybind editor, status line.
+-- Auto-builds from registered modules' schema.
 
 local VW = _G.VW
 if not VW then error("VW: load core.lua first") end
@@ -11,8 +11,8 @@ local CoreGui          = game:GetService("CoreGui")
 local LP               = Players.LocalPlayer
 
 local M = {}
-M.config = {gui_visible = true, gui_scale = 1.0}
-M.schema = {section = nil, widgets = {}}  -- no self-widgets
+M.config = {}
+M.schema = {section = nil, widgets = {}}
 
 -- ============================================================
 -- ROOT
@@ -27,34 +27,79 @@ if not ok then gui.Parent = LP:WaitForChild("PlayerGui") end
 
 local panel = Instance.new("Frame")
 panel.Name = "Panel"
-panel.Size = UDim2.new(0, 320, 0, 480)
+panel.Size = UDim2.new(0, 360, 0, 520)
 panel.Position = UDim2.new(0, 20, 0, 20)
 panel.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
 panel.BackgroundTransparency = 0.05
 panel.BorderSizePixel = 0
 panel.Active = true
-panel.Draggable = true
 panel.Parent = gui
 Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 6)
 local stroke = Instance.new("UIStroke", panel)
 stroke.Color = Color3.fromRGB(60, 60, 70)
 stroke.Thickness = 1
 
+local titlebar = Instance.new("Frame")
+titlebar.Size = UDim2.new(1, 0, 0, 28)
+titlebar.BackgroundColor3 = Color3.fromRGB(28, 28, 34)
+titlebar.BorderSizePixel = 0
+titlebar.Active = true
+titlebar.Parent = panel
+Instance.new("UICorner", titlebar).CornerRadius = UDim.new(0, 6)
+
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, 0, 0, 26)
-title.BackgroundColor3 = Color3.fromRGB(28, 28, 34)
-title.BorderSizePixel = 0
-title.Text = "  VW Overlay v" .. VW.version
+title.Size = UDim2.new(1, -60, 1, 0)
+title.Position = UDim2.new(0, 10, 0, 0)
+title.BackgroundTransparency = 1
+title.Text = "VW Overlay v" .. VW.version
 title.TextColor3 = Color3.fromRGB(230, 230, 230)
 title.Font = Enum.Font.Code
 title.TextSize = 12
 title.TextXAlignment = Enum.TextXAlignment.Left
-title.Parent = panel
-Instance.new("UICorner", title).CornerRadius = UDim.new(0, 6)
+title.Parent = titlebar
+
+local drag = Instance.new("TextButton")
+drag.Size = UDim2.new(1, 0, 1, 0)
+drag.BackgroundTransparency = 1
+drag.Text = ""
+drag.Parent = titlebar
+
+local close = Instance.new("TextButton")
+close.Size = UDim2.new(0, 24, 0, 20)
+close.Position = UDim2.new(1, -28, 0, 4)
+close.BackgroundColor3 = Color3.fromRGB(80, 30, 30)
+close.BorderSizePixel = 0
+close.Text = "X"
+close.TextColor3 = Color3.fromRGB(255, 255, 255)
+close.Font = Enum.Font.Code
+close.TextSize = 12
+close.Parent = titlebar
+Instance.new("UICorner", close).CornerRadius = UDim.new(0, 3)
+close.MouseButton1Click:Connect(function() panel.Visible = false end)
+
+-- drag
+local drag_start, drag_pos
+drag.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        drag_start = input.Position
+        drag_pos = panel.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                drag_start = nil
+            end
+        end)
+    end
+end)
+VW.track(UserInputService.InputChanged:Connect(function(input)
+    if drag_start and input.UserInputType == Enum.UserInputType.MouseMovement then
+        local delta = input.Position - drag_start
+        panel.Position = UDim2.new(drag_pos.X.Scale, drag_pos.X.Offset + delta.X, drag_pos.Y.Scale, drag_pos.Y.Offset + delta.Y)
+    end
+end))
 
 local tabs = Instance.new("Frame")
 tabs.Size = UDim2.new(1, 0, 0, 22)
-tabs.Position = UDim2.new(0, 0, 0, 26)
+tabs.Position = UDim2.new(0, 0, 0, 28)
 tabs.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
 tabs.BorderSizePixel = 0
 tabs.Parent = panel
@@ -65,16 +110,27 @@ tab_layout.Padding = UDim.new(0, 2)
 tab_layout.Parent = tabs
 
 local body = Instance.new("Frame")
-body.Size = UDim2.new(1, 0, 1, -48)
-body.Position = UDim2.new(0, 0, 0, 48)
+body.Size = UDim2.new(1, 0, 1, -80)
+body.Position = UDim2.new(0, 0, 0, 50)
 body.BackgroundTransparency = 1
 body.Parent = panel
 
-local pages = {}   -- [section] = ScrollingFrame
+local status = Instance.new("TextLabel")
+status.Size = UDim2.new(1, -8, 0, 22)
+status.Position = UDim2.new(0, 4, 1, -26)
+status.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
+status.BorderSizePixel = 0
+status.Text = "  ready"
+status.TextColor3 = Color3.fromRGB(160, 200, 160)
+status.Font = Enum.Font.Code
+status.TextSize = 11
+status.TextXAlignment = Enum.TextXAlignment.Left
+status.Parent = panel
+Instance.new("UICorner", status).CornerRadius = UDim.new(0, 4)
 
--- ============================================================
--- PAGES
--- ============================================================
+local pages = {}
+local tab_buttons = {}
+
 local function page(section)
     if pages[section] then return pages[section] end
     local scroll = Instance.new("ScrollingFrame")
@@ -94,11 +150,7 @@ local function page(section)
     return scroll
 end
 
-local active_page = nil
-local tab_buttons = {}
-
 local function show_page(section)
-    active_page = section
     for name, p in pairs(pages) do
         p.Visible = (name == section)
     end
@@ -239,7 +291,7 @@ local function make_slider(parent, module, key, label, min, max, step, fmt)
 
     local dragging = false
     local function apply(x)
-        local rel = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+        local rel = math.clamp((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
         local raw = min + (max - min) * rel
         local snap = math.floor(raw / step + 0.5) * step
         VW.set(module, key, snap)
@@ -307,6 +359,62 @@ local function make_cycle(parent, module, key, label, options)
     VW.track(VW.on("config_changed", function(m, k) if m == module and k == key then refresh() end end))
 end
 
+local function make_keybind(parent, bind_name)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 24)
+    row.BackgroundColor3 = Color3.fromRGB(28, 28, 34)
+    row.BorderSizePixel = 0
+    row.LayoutOrder = next_ord()
+    row.Parent = parent
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -110, 1, 0)
+    lbl.Position = UDim2.new(0, 8, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = "Key: " .. bind_name
+    lbl.TextColor3 = Color3.fromRGB(230, 230, 230)
+    lbl.Font = Enum.Font.Code
+    lbl.TextSize = 12
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = row
+
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0, 100, 0, 18)
+    btn.Position = UDim2.new(1, -108, 0.5, -9)
+    btn.BackgroundColor3 = Color3.fromRGB(50, 50, 60)
+    btn.BorderSizePixel = 0
+    btn.TextColor3 = Color3.fromRGB(230, 230, 230)
+    btn.Font = Enum.Font.Code
+    btn.TextSize = 12
+    btn.Parent = row
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 3)
+
+    local listening = false
+    local function refresh()
+        if listening then
+            btn.Text = "press key..."
+        else
+            local kc = VW.key(bind_name)
+            btn.Text = kc and kc.Name or "none"
+        end
+    end
+
+    VW.track(btn.MouseButton1Click:Connect(function()
+        listening = true
+        refresh()
+    end))
+
+    VW.track(UserInputService.InputBegan:Connect(function(input, gp)
+        if not listening then return end
+        if input.UserInputType == Enum.UserInputType.Keyboard then
+            VW.bind_key(bind_name, input.KeyCode)
+            listening = false
+            refresh()
+        end
+    end))
+    refresh()
+end
+
 local function build_from_schema(module_name, schema)
     if not schema then return end
     local section = schema.section or module_name
@@ -319,8 +427,8 @@ local function build_from_schema(module_name, schema)
             make_slider(p, module_name, w.key, w.label, w.min, w.max, w.step, w.fmt)
         elseif w.type == "cycle" then
             make_cycle(p, module_name, w.key, w.label, w.options)
-        elseif w.type == "button" then
-            -- optional
+        elseif w.type == "keybind" then
+            make_keybind(p, w.bind)
         end
     end
 end
@@ -332,14 +440,20 @@ VW.track(VW.on("module_registered", function(name, mod)
     if mod.schema then build_from_schema(name, mod.schema) end
 end))
 
--- Retro-build for already-registered modules
 for _, name in ipairs(VW.module_order) do
     local mod = VW.modules[name]
     if mod.schema then build_from_schema(name, mod.schema) end
 end
 
+-- Keybind page
+local kb_page = page("Keys")
+add_tab("Keys")
+for _, bind_name in ipairs({"aim_hold","silent_hold","trigger_hold","esp_toggle","aim_mode_cycle"}) do
+    make_keybind(kb_page, bind_name)
+end
+
 -- ============================================================
--- PANEL TOGGLE
+-- PANEL TOGGLE + STATUS
 -- ============================================================
 VW.track(UserInputService.InputBegan:Connect(function(input, gp)
     if gp then return end
@@ -348,9 +462,22 @@ VW.track(UserInputService.InputBegan:Connect(function(input, gp)
     end
 end))
 
--- ============================================================
--- SHOW FIRST TAB
--- ============================================================
+VW.track(RunService.Heartbeat:Connect(function()
+    local aim = VW.modules.aim
+    local aim_state = aim and aim.get_state and aim.get_state()
+    local phase = aim_state and aim_state.phase or "n/a"
+    local target_name = aim_state and aim_state.target and aim_state.target.Name or "-"
+    local esp_count = 0
+    for _, p in ipairs(Players:GetPlayers()) do
+        if VW.util.is_alive(p, VW.get("visuals", "esp_team_check")) then esp_count = esp_count + 1 end
+    end
+    local mode = VW.get("visuals", "esp_use_native") and "native" or (VW.drawing_available() and "drawing" or "native")
+    status.Text = string.format("  ESP: %s | targets: %d | aim: %s -> %s | silent hooks: %s",
+        mode, esp_count, phase, target_name,
+        (VW.modules.aim and VW.modules.aim.retry_hooks and next(aim_state.hook_status or {}) ~= nil) and "installed" or "?"
+    )
+end))
+
 for section, _ in pairs(pages) do
     show_page(section)
     break
