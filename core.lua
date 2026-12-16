@@ -306,7 +306,7 @@ VW.track(UserInputService.InputBegan:Connect(function(input, gp)
 end))
 
 -- ============================================================
--- TICK LOOP
+-- aTICK LOOP
 -- ============================================================
 local render_conn, heartbeat_conn
 
